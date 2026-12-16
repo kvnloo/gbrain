@@ -94,6 +94,8 @@ export interface FenceFix extends FenceLocation {
 export interface StoredRowMap {
   facts: ReadonlyMap<number, string>;
   takes: ReadonlyMap<number, string>;
+  /** Historical promoted take row numbers (take_proposals.promoted_row_num) that must never be reused. */
+  reservedTakeRows?: ReadonlySet<number>;
 }
 
 export interface FenceCtx {

@@ -124,5 +124,6 @@ export function nextFreeRowNum(page: FencePage, storedRows?: StoredRowMap): numb
   }
   for (const n of storedRows?.facts.keys() ?? []) max = Math.max(max, n);
   for (const n of storedRows?.takes.keys() ?? []) max = Math.max(max, n);
+  for (const n of storedRows?.reservedTakeRows ?? []) max = Math.max(max, n);
   return max + 1;
 }

@@ -22,6 +22,7 @@ import { fenceRefusal, scanCanonicalFences, targetFenceRefusal } from './refusal
 import { effectiveVisibility, folderRestricted } from '../search/private-visibility.ts';
 import { fenceIssuesWire, fenceStep, residualLocation, type FenceIssueWire, type FenceStep } from './tier1.ts';
 import type { FenceCtx, FenceFix, FenceKind, FencePage, StoredRowMap } from './types.ts';
+import { listPromotedTakeRowNums } from '../engine-sql/take-proposals.ts';
 
 /** Row numbers a remote caller never saw on the stored page: non-world facts rows and every takes row (remote reads hide takes). */
 export function hiddenFenceRows(existing: FencePage): Set<number> {
@@ -38,7 +39,12 @@ export async function storedFenceRows(engine: Pick<BrainEngine, 'executeRaw'>, s
   const facts = await engine.executeRaw<{ row_num: number; fact: string }>(
     'SELECT row_num, fact FROM facts WHERE source_id=$1 AND source_markdown_slug=$2 AND row_num IS NOT NULL ORDER BY id', [sourceId, slug]);
   const takes = pageId === null ? [] : await engine.executeRaw<{ row_num: number; claim: string }>('SELECT row_num, claim FROM takes WHERE page_id=$1', [pageId]);
-  return { facts: new Map(facts.map(r => [Number(r.row_num), r.fact])), takes: new Map(takes.map(r => [Number(r.row_num), r.claim])) };
+  const promoted = await listPromotedTakeRowNums(engine, sourceId, slug);
+  return {
+    facts: new Map(facts.map(r => [Number(r.row_num), r.fact])),
+    takes: new Map(takes.map(r => [Number(r.row_num), r.claim])),
+    reservedTakeRows: new Set(promoted),
+  };
 }
 
 export interface ImportFenceInput {

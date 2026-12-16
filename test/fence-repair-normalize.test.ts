@@ -471,6 +471,7 @@ describe('containment and the allocator', () => {
     const timeline = facts(factsRow(15, 'Pi three'));
     expect(nextFreeRowNum(page(body, timeline))).toBe(21);
     expect(nextFreeRowNum(page(body, timeline), { facts: new Map([[40, 'gone']]), takes: new Map() })).toBe(41);
+    expect(nextFreeRowNum(page(''), { facts: new Map(), takes: new Map(), reservedTakeRows: new Set([1, 3]) })).toBe(4);
     expect(nextFreeRowNum(page(''))).toBe(1);
   });
 
