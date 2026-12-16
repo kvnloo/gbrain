@@ -51,7 +51,7 @@ Every non-localOnly operation on the MCP surface: 199 tools across 32 areas. **S
 | Tool | Description | Scope | Starter | Gate |
 |---|---|---|---|---|
 | `chronicle_day` | Life Chronicle: events + timeline entries on a given day (or its ISO week when week=true), ordered chronologically; each row backlinks to its depth page. | read |  |  |
-| `chronicle_last_seen` | Life Chronicle: when an entity was last seen — its own timeline rows OR an event's `who`. | read |  |  |
+| `chronicle_last_seen` | Life Chronicle: when an entity was last seen — its own timeline rows OR an event's `who` (slug, source-qualified slug, wikilink, or readable page title/alias). | read |  |  |
 | `chronicle_on_this_day` | Life Chronicle: events from the same calendar day in PRIOR years ("on this day"). | read |  |  |
 | `chronicle_since` | Life Chronicle: events + timeline entries on or after a date, optionally filtered by event kind. | read |  |  |
 | `volunteer_chronicle` | Life Chronicle agent-orientation: the recent timeline (last N days) + the current validity-resolved ontology for the named entities, in one zero-LLM payload, so an agent orients before acting. | read |  |  |

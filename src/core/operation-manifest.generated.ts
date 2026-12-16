@@ -6959,7 +6959,7 @@ export const OPERATION_MANIFEST: OperationMeta[] = [
     "mutating": false,
     "idempotent": true,
     "outputRedaction": "retrieval",
-    "description": "Life Chronicle: events + timeline entries on a given day (or its ISO week when week=true), ordered chronologically; each row backlinks to its depth page. Distinct from `get_timeline`/`gbrain timeline <slug>`, which shows ONE page's timeline. CLI: `gbrain day <date>`.",
+    "description": "Life Chronicle: events + timeline entries on a given day (or its ISO week when week=true), ordered chronologically; each row backlinks to its depth page. Follows the caller's default source scope (isolated chat sources need source_id or all_sources=true locally). Distinct from `get_timeline`/`gbrain timeline <slug>`, which shows ONE page's timeline. CLI: `gbrain day <date>`.",
     "scope": "read",
     "params": {
       "date": {
@@ -6978,6 +6978,14 @@ export const OPERATION_MANIFEST: OperationMeta[] = [
       "narrative": {
         "type": "boolean",
         "description": "Also return a prose day-by-day narrative."
+      },
+      "source_id": {
+        "type": "string",
+        "description": "Scope to one source (e.g. an isolated chat source). Remote callers must hold a grant covering it."
+      },
+      "all_sources": {
+        "type": "boolean",
+        "description": "Trusted local: span every source in the brain (including isolated chat sources). Remote callers stay inside their grant."
       }
     },
     "cliHints": {
@@ -7051,7 +7059,7 @@ export const OPERATION_MANIFEST: OperationMeta[] = [
     "mutating": false,
     "idempotent": true,
     "outputRedaction": "retrieval",
-    "description": "Life Chronicle: when an entity was last seen — its own timeline rows OR an event's `who`. Returns last_date, the event slug, and days_ago. CLI: `gbrain last-seen <entity-slug>`.",
+    "description": "Life Chronicle: when an entity was last seen — its own timeline rows OR an event's `who` (slug, source-qualified slug, wikilink, or readable page title/alias). Follows the caller's default source scope (isolated chat sources need source_id or all_sources=true locally). Returns last_date, the event slug, and days_ago. CLI: `gbrain last-seen <entity-slug>`.",
     "scope": "read",
     "params": {
       "entity": {
@@ -7062,6 +7070,14 @@ export const OPERATION_MANIFEST: OperationMeta[] = [
       "asof": {
         "type": "string",
         "description": "Reference day YYYY-MM-DD for days_ago (default today)."
+      },
+      "source_id": {
+        "type": "string",
+        "description": "Scope to one source (e.g. an isolated chat source). Remote callers must hold a grant covering it."
+      },
+      "all_sources": {
+        "type": "boolean",
+        "description": "Trusted local: span every source in the brain (including isolated chat sources). Remote callers stay inside their grant."
       }
     },
     "cliHints": {

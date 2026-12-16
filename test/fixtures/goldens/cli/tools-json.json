@@ -2,8 +2,8 @@
   "golden": {
     "exitCode": 0,
     "stderr": "",
-    "stdoutBytes": 352361,
-    "stdoutSha256": "ff63fbfbb0c43894236b966485dd21af991b9db163bd9dfa789ce4d8c637dd6e",
+    "stdoutBytes": 353577,
+    "stdoutSha256": "6eba7a5c5946594fd0fa05c110c472348a1c0c44cb9bdbad7644521f6d23a822",
     "toolNames": [
       "remember",
       "entity",
@@ -7615,20 +7615,26 @@
         "scope": "write"
       },
       {
-        "description": "Life Chronicle: events + timeline entries on a given day (or its ISO week when week=true), ordered chronologically; each row backlinks to its depth page. Distinct from `get_timeline`/`gbrain timeline <slug>`, which shows ONE page's timeline. CLI: `gbrain day <date>`.",
+        "description": "Life Chronicle: events + timeline entries on a given day (or its ISO week when week=true), ordered chronologically; each row backlinks to its depth page. Follows the caller's default source scope (isolated chat sources need source_id or all_sources=true locally). Distinct from `get_timeline`/`gbrain timeline <slug>`, which shows ONE page's timeline. CLI: `gbrain day <date>`.",
         "idempotent": true,
         "local_only": false,
         "mutating": false,
         "name": "chronicle_day",
         "parameters": {
+          "all_sources": "boolean?",
           "date": "string",
           "limit": "number?",
           "narrative": "boolean?",
+          "source_id": "string?",
           "week": "boolean?"
         },
         "required_scopes": [],
         "schema": {
           "properties": {
+            "all_sources": {
+              "description": "Trusted local: span every source in the brain (including isolated chat sources). Remote callers stay inside their grant.",
+              "type": "boolean"
+            },
             "date": {
               "description": "Day as YYYY-MM-DD.",
               "type": "string"
@@ -7640,6 +7646,10 @@
             "narrative": {
               "description": "Also return a prose day-by-day narrative.",
               "type": "boolean"
+            },
+            "source_id": {
+              "description": "Scope to one source (e.g. an isolated chat source). Remote callers must hold a grant covering it.",
+              "type": "string"
             },
             "week": {
               "description": "Expand to the ISO week (Mon–Sun) containing the date.",
@@ -7715,24 +7725,34 @@
         "scope": "read"
       },
       {
-        "description": "Life Chronicle: when an entity was last seen — its own timeline rows OR an event's `who`. Returns last_date, the event slug, and days_ago. CLI: `gbrain last-seen <entity-slug>`.",
+        "description": "Life Chronicle: when an entity was last seen — its own timeline rows OR an event's `who` (slug, source-qualified slug, wikilink, or readable page title/alias). Follows the caller's default source scope (isolated chat sources need source_id or all_sources=true locally). Returns last_date, the event slug, and days_ago. CLI: `gbrain last-seen <entity-slug>`.",
         "idempotent": true,
         "local_only": false,
         "mutating": false,
         "name": "chronicle_last_seen",
         "parameters": {
+          "all_sources": "boolean?",
           "asof": "string?",
-          "entity": "string"
+          "entity": "string",
+          "source_id": "string?"
         },
         "required_scopes": [],
         "schema": {
           "properties": {
+            "all_sources": {
+              "description": "Trusted local: span every source in the brain (including isolated chat sources). Remote callers stay inside their grant.",
+              "type": "boolean"
+            },
             "asof": {
               "description": "Reference day YYYY-MM-DD for days_ago (default today).",
               "type": "string"
             },
             "entity": {
               "description": "Entity page slug (e.g. people/sarah-chen).",
+              "type": "string"
+            },
+            "source_id": {
+              "description": "Scope to one source (e.g. an isolated chat source). Remote callers must hold a grant covering it.",
               "type": "string"
             }
           },

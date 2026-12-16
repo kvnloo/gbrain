@@ -5,7 +5,7 @@
 <!-- Regenerate: bun run build:cli-reference (or bun run regen:all) -->
 <!-- Freshness-guarded by bun run check:cli-reference (scripts/ci-doc-checks.sh and bun run verify). -->
 
-Contracted CLI surface generated from [`docs/contracts/public-surface.json`](contracts/public-surface.json): **279 commands**, **801 flags**, **4 `--json` fields**, **580 config keys**, and **1008 registered error exit codes** (see [stability policy](STABILITY.md#what-stays-the-same-on-stable)).
+Contracted CLI surface generated from [`docs/contracts/public-surface.json`](contracts/public-surface.json): **279 commands**, **805 flags**, **4 `--json` fields**, **580 config keys**, and **1008 registered error exit codes** (see [stability policy](STABILITY.md#what-stays-the-same-on-stable)).
 
 Run `gbrain <command> --help` for full usage, subcommands, and examples. For MCP tools, see [MCP tool reference](mcp/TOOL_REFERENCE.md) (starter surface) and [MCP tool catalog](TOOL_CATALOG.md) (full MCP catalog).
 
@@ -87,7 +87,7 @@ Flags listed below are the contracted flags tracked in `public-surface.json` (op
 
 | Command | Flags | Summary |
 | --- | --- | --- |
-| `gbrain day` | `--date`, `--limit`, `--narrative`, `--week` | Life Chronicle: events + timeline entries on a given day (or its ISO week when week=true), ordered chronologically; each row backlinks to its depth page. |
+| `gbrain day` | `--all-sources`, `--date`, `--limit`, `--narrative`, `--source-id`, `--week` | Life Chronicle: events + timeline entries on a given day (or its ISO week when week=true), ordered chronologically; each row backlinks to its depth page. |
 | `gbrain db-repair` | — | Diagnose/fix Postgres access, engine-free (--yes --apply-rewrites for config rewrites) |
 | `gbrain decide` | — | System One decision support (Jev); every slot off by default |
 | `gbrain dedupe` | — | Likely duplicate person and company pages, with evidence; read-only |
@@ -188,7 +188,7 @@ Flags listed below are the contracted flags tracked in `public-surface.json` (op
 
 | Command | Flags | Summary |
 | --- | --- | --- |
-| `gbrain last-seen` | `--asof`, `--entity` | Life Chronicle: when an entity was last seen — its own timeline rows OR an event's `who`. |
+| `gbrain last-seen` | `--all-sources`, `--asof`, `--entity`, `--source-id` | Life Chronicle: when an entity was last seen — its own timeline rows OR an event's `who` (slug, source-qualified slug, wikilink, or readable page title/alias). |
 | `gbrain learned` | `--limit`, `--since`, `--stats` | What the brain learned since you last looked: new facts its extractors saved, facts that disagree (which one is right?), promises people made to you, people who may be the same person (with the gbrain dedupe confirm and reject commands, run on the brain host), thin pages it filled in, and rows you typed into Facts fences (shown, never counted). |
 | `gbrain learned-keep` | `--ids` | Keep items from the learned note: mark what the brain learned as right. |
 | `gbrain learned-undo` | `--ids`, `--reason` | Undo items from the learned note through the operation that owns each change: a new fact is forgotten (withdrawn; history kept), a promise is dropped, a filled-in page is reverted to the version before it was filled (refused when the page was edited since, with the commands to choose a version). |

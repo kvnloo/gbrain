@@ -9,13 +9,14 @@
 
 import type { Operation, OperationContext } from './contract.ts';
 import type { ChronicleTimelineRow, OntologyValue } from '../types.ts';
-import { readPolicyOpts, requireWritablePage, sourceScopeOpts } from './context.ts';
+import { readPolicyOpts, requireWritablePage, resolveRequestedScope, sourceScopeOpts } from './context.ts';
+import { ALL_SOURCES } from '../source-id.ts';
 import { currentCallerAccess, privateFactFilterForReader, withFolderRestricted, worldOnlyFacts } from '../search/private-visibility.ts';
 import { factVisibilitySql } from '../access/member-facts.ts';
 import { NOT_CONVERSATION_SLOT_SQL } from '../chronicle/ontology.ts';
 import { projectionEligibleSql } from '../eligibility/sql.ts';
 import { scopedRawRead } from './scoped-raw-read.ts';
-import { invalidParam, rejectDryRun } from './op-fix.ts';
+import { invalidParam, paramUse, rejectDryRun } from './op-fix.ts';
 import { legacySpellings } from './slug-params.ts';
 import { quoteTimelineRows } from './timeline-quote.ts';
 import { quoteFacts, quotePageText, quotesStored, unquoteAnyTranscriptText, unquoteFactText } from '../search/transcript-quote.ts';
@@ -67,6 +68,18 @@ async function remoteOntology<V extends Pick<OntologyValue, 'value' | 'source' |
 // CLI names avoid the existing `timeline` (get_timeline, a page's own timeline):
 // `gbrain day <date>` / `gbrain since <date>` / `gbrain last-seen <entity>`.
 // All route through sourceScopeOpts(ctx) so reads honor source isolation.
+function chronicleScope(ctx: OperationContext, opName: string, p: Record<string, unknown>) {
+  const sourceIdParam = typeof p.source_id === 'string' ? p.source_id : undefined;
+  if (p.all_sources === true && sourceIdParam !== undefined && sourceIdParam !== ALL_SOURCES) {
+    throw invalidParam(ctx, opName, 'all_sources',
+      `${opName}: pass either source_id or all_sources, not both. Drop ${paramUse(ctx, 'all_sources')} to read source ${sourceIdParam}, or drop source_id to span sources.`);
+  }
+  return resolveRequestedScope(ctx, sourceIdParam, p.all_sources === true);
+}
+
+const CHRONICLE_SOURCE_ID_PARAM = { type: 'string', description: "Scope to one source (e.g. an isolated chat source). Remote callers must hold a grant covering it." } as const;
+const CHRONICLE_ALL_SOURCES_PARAM = { type: 'boolean', description: 'Trusted local: span every source in the brain (including isolated chat sources). Remote callers stay inside their grant.' } as const;
+
 const chronicle_day: Operation = {
   name: 'chronicle_day',
   mutating: false,
@@ -74,7 +87,8 @@ const chronicle_day: Operation = {
   outputRedaction: 'retrieval',
   description:
     'Life Chronicle: events + timeline entries on a given day (or its ISO week when week=true), ' +
-    "ordered chronologically; each row backlinks to its depth page. Distinct from `get_timeline`/" +
+    "ordered chronologically; each row backlinks to its depth page. Follows the caller's default source scope " +
+    "(isolated chat sources need source_id or all_sources=true locally). Distinct from `get_timeline`/" +
     "`gbrain timeline <slug>`, which shows ONE page's timeline. CLI: `gbrain day <date>`.",
   scope: 'read',
   params: {
@@ -82,12 +96,15 @@ const chronicle_day: Operation = {
     week: { type: 'boolean', description: 'Expand to the ISO week (Mon–Sun) containing the date.' },
     limit: { type: 'number', description: 'Max rows (default 200).' },
     narrative: { type: 'boolean', description: 'Also return a prose day-by-day narrative.' },
+    source_id: CHRONICLE_SOURCE_ID_PARAM,
+    all_sources: CHRONICLE_ALL_SOURCES_PARAM,
   },
   handler: async (ctx, p) => {
+    const scope = chronicleScope(ctx, 'chronicle_day', p);
     const rows = await remoteTimeline(ctx, await ctx.engine.getTimelineForDate(String(p.date), {
       week: p.week === true,
       limit: typeof p.limit === 'number' ? p.limit : undefined,
-      ...await readPolicyOpts(ctx),
+      ...await readPolicyOpts(ctx, scope),
     }));
     if (p.narrative === true) {
       const { renderTimelineNarrative } = await import('../chronicle/narrative.ts');
@@ -149,17 +166,22 @@ const chronicle_last_seen: Operation = {
   idempotent: true,
   outputRedaction: 'retrieval',
   description:
-    "Life Chronicle: when an entity was last seen — its own timeline rows OR an event's `who`. " +
+    "Life Chronicle: when an entity was last seen — its own timeline rows OR an event's `who` (slug, " +
+    "source-qualified slug, wikilink, or readable page title/alias). Follows the caller's default source scope " +
+    "(isolated chat sources need source_id or all_sources=true locally). " +
     'Returns last_date, the event slug, and days_ago. CLI: `gbrain last-seen <entity-slug>`.',
   scope: 'read',
   params: {
     entity: { type: 'string', required: true, description: 'Entity page slug (e.g. people/sarah-chen).' },
     asof: { type: 'string', description: 'Reference day YYYY-MM-DD for days_ago (default today).' },
+    source_id: CHRONICLE_SOURCE_ID_PARAM,
+    all_sources: CHRONICLE_ALL_SOURCES_PARAM,
   },
   handler: async (ctx, p) => {
+    const scope = chronicleScope(ctx, 'chronicle_last_seen', p);
     const res = await ctx.engine.getLastSeen(String(p.entity), {
       asof: typeof p.asof === 'string' ? p.asof : undefined,
-      ...await readPolicyOpts(ctx),
+      ...await readPolicyOpts(ctx, scope),
     });
     // Fail-closed diary redaction: when the evidence is a life/diary event
     // (or a life/diary page is queried AS the entity), remote callers get

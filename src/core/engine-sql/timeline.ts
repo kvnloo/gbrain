@@ -217,9 +217,12 @@ export async function getOnThisDay(exec: LegacyUnscopedRead, opts?: PageReadScop
 
 export async function getLastSeen(exec: LegacyUnscopedRead, entitySlug: string, opts?: PageReadScope & { asof?: string }): Promise<LastSeenResult> {
     // "Seen" = the entity's own page has a timeline row, OR an event's `who`
-    // array references the entity: the exact slug, or a wikilink to exactly
-    // that slug ([[slug]] / [[slug|label]]). Never a substring — a slug that
-    // prefixes another slug must not inherit its sightings — and LIKE
+    // array references the entity: the exact slug, a source-qualified slug
+    // (<source>:<slug>), a wikilink to either ([[slug]] / [[slug|label]] /
+    // [[<source>:<slug>]] / [[<source>:<slug>|label]]), or an exact
+    // case-insensitive match against a readable entity page's title or
+    // frontmatter aliases (#11821). Never a substring — a slug or name that
+    // prefixes another must not inherit its sightings — and LIKE
     // metacharacters in the slug are escaped.
     // "Last seen" is a PAST relation: the chronicle legitimately stores
     // future events (calendar-event is eligibility-eligible), so bound to
@@ -230,7 +233,32 @@ export async function getLastSeen(exec: LegacyUnscopedRead, entitySlug: string, 
     // a late-evening event never outranks a plain row dated the next day.
     const seenThrough = opts?.asof ? sqlFragment`${opts.asof}::date` : sqlFragment`current_date`;
     const likeSlug = entitySlug.replace(/[\\%_]/g, (c) => '\\' + c);
+    const entityPrivacy = opts?.excludePrivate
+      ? trustedSql(`AND ${privatePagesFilterForCaller('ent')}`)
+      : sqlFragment``;
+    const entityScope = opts?.sourceIds && opts.sourceIds.length > 0
+      ? sqlFragment`AND ent.source_id = ANY(${opts.sourceIds}::text[]) ${entityPrivacy}`
+      : opts?.sourceId
+        ? sqlFragment`AND ent.source_id = ${opts.sourceId} ${entityPrivacy}`
+        : entityPrivacy;
     const rows = (await exec.run(sqlFragment`
+      WITH entity_names AS (
+        SELECT DISTINCT lower(btrim(n)) AS norm_name
+        FROM (
+          SELECT ent.title AS n
+          FROM pages ent
+          WHERE ent.slug = ${entitySlug} AND ent.deleted_at IS NULL ${entityScope}
+          UNION ALL
+          SELECT a.alias AS n
+          FROM pages ent,
+               jsonb_array_elements_text(
+                 CASE WHEN jsonb_typeof(ent.frontmatter->'aliases') = 'array'
+                      THEN ent.frontmatter->'aliases' ELSE '[]'::jsonb END
+               ) AS a(alias)
+          WHERE ent.slug = ${entitySlug} AND ent.deleted_at IS NULL ${entityScope}
+        ) raw_names
+        WHERE n IS NOT NULL AND btrim(n) <> ''
+      )
       SELECT te.date::text AS last_date, ep.slug AS last_event_slug
       FROM timeline_entries te
       JOIN pages p ON p.id = te.page_id AND p.deleted_at IS NULL
@@ -248,6 +276,11 @@ export async function getLastSeen(exec: LegacyUnscopedRead, entitySlug: string, 
             WHERE w.name = ${entitySlug}
                OR w.name LIKE ${'%[[' + likeSlug + ']]%'} ESCAPE '\\'
                OR w.name LIKE ${'%[[' + likeSlug + '|%'} ESCAPE '\\'
+               OR (w.name LIKE ${'%:' + likeSlug} ESCAPE '\\'
+                   AND split_part(w.name, ':', 1) ~ '^[a-z0-9][a-z0-9._-]*$')
+               OR w.name LIKE ${'%[[%:' + likeSlug + ']]%'} ESCAPE '\\'
+               OR w.name LIKE ${'%[[%:' + likeSlug + '|%'} ESCAPE '\\'
+               OR lower(btrim(w.name)) IN (SELECT norm_name FROM entity_names)
           ))
         )
         ${chronicleSourceCond(opts)}
