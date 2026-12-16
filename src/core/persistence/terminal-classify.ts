@@ -453,12 +453,14 @@ export const GUARD_REFUSAL_SQL = (r: string) => `(${r}.state='failed' AND (${r}.
   OR (${r}.error_code='storage_error' AND ${r}.error_message LIKE 'Publication failed (P0001)%')))`;
 /** #6429: a refusal from prepareFileTarget (page-prepare.ts); the receipt keeps the code, not the refusal's detail. */
 export const DRIFT_REFUSAL_SQL = (r: string) => `(${r}.state='conflict' AND ${r}.error_code='source_changed')`;
+/** #10998: a caller write whose preparation exhausted its retry budget before publication. */
+export const STALLED_PREPARATION_SQL = (r: string) => `(${r}.state='failed' AND ${r}.error_code='preparation_stalled')`;
 /**
  * GBRA-108: a caller's refused write that `gbrain repair failed-writes` could still replay: no later request wrote, removed or
  * repeated it (`supersessionSql`). The retention pass keeps its intent until then; `gbrain repair receipt-compaction
  * --include-failures` is the operator's explicit drop.
  */
-export const UNRESOLVED_CALLER_REFUSAL_SQL = (r: string) => `((${GUARD_REFUSAL_SQL(r)} OR ${DRIFT_REFUSAL_SQL(r)})
+export const UNRESOLVED_CALLER_REFUSAL_SQL = (r: string) => `((${GUARD_REFUSAL_SQL(r)} OR ${DRIFT_REFUSAL_SQL(r)} OR ${STALLED_PREPARATION_SQL(r)})
   AND ${r}.operation IN (${CALLER_REPLAYABLE_OPERATIONS.map(op => `'${op}'`).join(',')}) AND NOT (${r}.operation='put_page' AND ${r}.intent ? 'kind')
   AND NOT EXISTS (SELECT 1 FROM persistence_requests c WHERE ${supersessionSql(r, 'c')}))`;
 

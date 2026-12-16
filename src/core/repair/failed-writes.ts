@@ -60,7 +60,7 @@ import { factsAbsorbWriteKey, factsRetryDeadCommand } from '../facts/dead-absorb
 import { readFactsBackstopJobPage } from '../persistence/effect-facts.ts';
 import { clearApprovedSet, loadApprovedSet, previewChangedError, previewHash, saveApprovedSet } from '../persistence/preview-approval.ts';
 import { resolveEntitySlugWithSource } from '../entities/resolve.ts';
-import { CALLER_REPLAYABLE_OPERATIONS, dispositionOf, DRIFT_REFUSAL_SQL, GUARD_REFUSAL_SQL, PAGE_REMOVAL_OPERATIONS, supersessionOrderSql, supersessionSql } from '../persistence/terminal-classify.ts';
+import { CALLER_REPLAYABLE_OPERATIONS, dispositionOf, DRIFT_REFUSAL_SQL, GUARD_REFUSAL_SQL, PAGE_REMOVAL_OPERATIONS, STALLED_PREPARATION_SQL, supersessionOrderSql, supersessionSql } from '../persistence/terminal-classify.ts';
 import { isStatementTimeout } from '../persistence/bounded-reads.ts';
 import { readRequestIndexStates } from '../persistence/checkpoint-validation.ts';
 import { PERSISTENCE_REQUEST_REPLAY_ID_INDEX, PERSISTENCE_REQUEST_SLUG_SEQUENCE_INDEX } from '../persistence/schema.ts';
@@ -73,6 +73,7 @@ const REMOTE_PREPARED_KEYS = ['source_kind', 'source_uri', 'ingested_via'];
 const PAGE_REMOVALS = PAGE_REMOVAL_OPERATIONS;
 const GUARD_REFUSAL = GUARD_REFUSAL_SQL('r');
 const DRIFT_REFUSAL = DRIFT_REFUSAL_SQL('r');
+const STALLED_PREPARATION = STALLED_PREPARATION_SQL('r');
 /** #7602: a managed fact request refused because its entity page moved; extraction re-admits these since, but older ones stayed refused. */
 const FACTS_MOVED_REFUSAL = `(r.operation='extract_facts' AND r.state='conflict' AND r.error_code='revision_conflict'
   AND r.error_message IN (${FACTS_ENTITY_MOVED_MESSAGES.map(message => `'${message.replaceAll("'", "''")}'`).join(',')}))`;
@@ -178,7 +179,7 @@ async function failedWrites(engine: BrainEngine, sourceIds: string[], opts: { id
       CASE WHEN r.operation = ANY($2::text[]) AND NOT (r.operation='put_page' AND r.intent ? 'kind') THEN NULL
         ELSE r.operation || COALESCE(':' || (r.intent->>'kind'), '') END AS producer
     FROM persistence_requests r
-    WHERE r.source_id = ANY($1::text[]) AND NOT r.compacted AND r.intent IS NOT NULL AND (${GUARD_REFUSAL} OR ${DRIFT_REFUSAL}${facts ? ` OR ${FACTS_MOVED_REFUSAL}` : ''})
+    WHERE r.source_id = ANY($1::text[]) AND NOT r.compacted AND r.intent IS NOT NULL AND (${GUARD_REFUSAL} OR ${DRIFT_REFUSAL} OR (${STALLED_PREPARATION} AND r.operation = ANY($2::text[]) AND NOT (r.operation='put_page' AND r.intent ? 'kind'))${facts ? ` OR ${FACTS_MOVED_REFUSAL}` : ''})
       ${id ? 'AND r.id=$3::uuid' : ''}
     ORDER BY r.sequence`, id ? [sourceIds, REPLAYABLE, id] : [sourceIds, REPLAYABLE]);
   if (id) return rows;
@@ -207,16 +208,16 @@ async function failedWrites(engine: BrainEngine, sourceIds: string[], opts: { id
  * doctor runs this on every call.
  */
 export async function lostCallerWrites(engine: BrainEngine, sourceIds: string[]):
-Promise<{ lost: { source_id: string; operation: string; reason: 'source_changed' | 'writer_guard'; count: number }[]; compacted: number;
+Promise<{ lost: { source_id: string; operation: string; reason: 'source_changed' | 'writer_guard' | 'preparation_stalled'; count: number }[]; compacted: number;
   not_replayable: { unpinned_target: number; revision_superseded: number } }> {
-  type Lost = { id: string; request_id: string; source_id: string; slug: string; operation: string; digest: string; sequence: string; reason: 'source_changed' | 'writer_guard';
+  type Lost = { id: string; request_id: string; source_id: string; slug: string; operation: string; digest: string; sequence: string; reason: 'source_changed' | 'writer_guard' | 'preparation_stalled';
     unpinned: boolean; stale_revision: boolean };
   const caller = `r.operation = ANY($2::text[]) AND NOT (r.operation='put_page' AND r.intent ? 'kind')`;
-  const refused = `(${GUARD_REFUSAL} OR ${DRIFT_REFUSAL})`;
+  const refused = `(${GUARD_REFUSAL} OR ${DRIFT_REFUSAL} OR ${STALLED_PREPARATION})`;
   const [rows, [compacted]] = await Promise.all([
     engine.executeRaw<Lost>(
       `SELECT r.id::text, r.request_id::text, r.source_id, r.slug, r.operation, r.digest, r.sequence::text,
-        CASE WHEN r.state='conflict' THEN 'source_changed' ELSE 'writer_guard' END AS reason,
+        CASE WHEN r.state='conflict' THEN 'source_changed' WHEN r.error_code='preparation_stalled' THEN 'preparation_stalled' ELSE 'writer_guard' END AS reason,
         (r.operation='remember' AND jsonb_typeof(r.intent->'entity_slug') IS DISTINCT FROM 'string') AS unpinned,
         (r.operation='put_page' AND jsonb_typeof(r.intent->'expected_revision')='string' AND r.intent->>'expected_revision' IS DISTINCT FROM
           (SELECT p.knowledge_revision::text FROM pages p WHERE p.source_id=r.source_id AND p.slug=r.slug AND p.deleted_at IS NULL)) AS stale_revision
@@ -227,7 +228,7 @@ Promise<{ lost: { source_id: string; operation: string; reason: 'source_changed'
     // add_timeline_entry are always caller writes.
     engine.executeRaw<{ count: number }>(
       `SELECT count(*)::int AS count FROM persistence_requests r
-      WHERE r.source_id = ANY($1::text[]) AND r.compacted AND (${GUARD_REFUSAL} OR ${DRIFT_REFUSAL}) AND r.operation = ANY($2::text[])`,
+      WHERE r.source_id = ANY($1::text[]) AND r.compacted AND (${GUARD_REFUSAL} OR ${DRIFT_REFUSAL} OR ${STALLED_PREPARATION}) AND r.operation = ANY($2::text[])`,
       [sourceIds, REPLAYABLE.filter(operation => operation !== 'put_page')]),
   ]);
   if (!rows.length) return { lost: [], compacted: Number(compacted?.count ?? 0), not_replayable: { unpinned_target: 0, revision_superseded: 0 } };

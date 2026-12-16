@@ -261,10 +261,13 @@ export async function lostCallerWritesCheck(engine: BrainEngine, sourceIds?: str
     for (const row of lost) bySource.set(row.source_id, (bySource.get(row.source_id) ?? 0) + row.count);
     const first = [...bySource.keys()][0]!;
     const drift = lost.filter(row => row.reason === 'source_changed').reduce((sum, row) => sum + row.count, 0);
+    const stalled = lost.filter(row => row.reason === 'preparation_stalled').reduce((sum, row) => sum + row.count, 0);
+    const guard = count - drift - stalled;
     const memory = lost.filter(row => row.operation === 'remember').reduce((sum, row) => sum + row.count, 0);
+    const stalledNote = stalled ? `, ${stalled} failed preparation_stalled` : '';
     return { name: 'lost_caller_writes', status: 'warn', details,
       message: `${count} caller write(s) never landed (${memory} remember; ${drift} refused source_changed because the page's canonical file did not match its database copy `
-        + `or was missing, ${count - drift} refused by the managed writer guard): ${[...bySource].map(([source, n]) => `${source}: ${n}`).join(', ')}. The callers saw an error and `
+        + `or was missing, ${guard} refused by the managed writer guard${stalledNote}): ${[...bySource].map(([source, n]) => `${source}: ${n}`).join(', ')}. The callers saw an error and `
         + `the fact or page edit was dropped. Preview the replay on the brain host: gbrain repair failed-writes --source ${first} — it lists which writes can be replayed and records `
         + `an approval checkpoint for that set (no page content changes); then run the apply command it prints after the user agrees.${keptNote}${compactedNote}`,
       fix: agentFix(['gbrain', 'repair', 'failed-writes', '--source', first],
