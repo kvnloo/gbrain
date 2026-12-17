@@ -80,14 +80,11 @@ function encodeCount(encoder: NonNullable<typeof tiktokenEncoder>, text: string)
 }
 
 /**
- * cl100k's pre-tokenizer pattern restricted to ASCII (\p{L} = [A-Za-z],
- * \p{N} = [0-9], \s = [\t\n\v\f\r ]). cl100k encodes each pre-token
- * independently and the count is the sum over pre-tokens, so ASCII text can be
- * split here and each pre-token's count memoized: prose repeats a small
- * vocabulary, which turns ~0.5 ms of WASM encoding per 3k-char chunk into
- * map lookups.
+ * cl100k encodes each pre-token independently and the count is the sum over
+ * pre-tokens, so ASCII text can be split into pre-tokens (asciiPretokenEnd)
+ * and each pre-token's count memoized: prose repeats a small vocabulary, which
+ * turns ~0.5 ms of WASM encoding per 3k-char chunk into table lookups.
  */
-const ASCII_PRETOKEN = /'(?:[sS]|[tT]|[rR][eE]|[vV][eE]|[mM]|[lL][lL]|[dD])|[^\r\nA-Za-z0-9]?[A-Za-z]+|[0-9]{1,3}| ?[^\t\n\v\f\r A-Za-z0-9]+[\r\n]*|[\t\n\v\f\r ]*[\r\n]+|[\t\n\v\f\r ]+(?![^\t\n\v\f\r ])|[\t\n\v\f\r ]+/y;
 
 /**
  * Two cuts always end a pre-token whatever script surrounds them: a newline
@@ -103,7 +100,6 @@ const WORD_CUT = /[A-Za-z](?= [A-Za-z])/g;
 const NON_ASCII = /[^\x00-\x7f]/g;
 const PRETOKEN_MEMO_MAX_ENTRIES = 50_000;
 const PRETOKEN_MEMO_MAX_CHARS = 64;
-const pretokenCounts = new Map<string, number>();
 let pieceCounting = true;
 let byteBound = true;
 
@@ -145,20 +141,106 @@ function countByPieces(encoder: NonNullable<typeof tiktokenEncoder>, text: strin
 
 function countAscii(encoder: NonNullable<typeof tiktokenEncoder>, text: string, start: number, end: number): number {
   let total = 0;
-  ASCII_PRETOKEN.lastIndex = start;
-  while (ASCII_PRETOKEN.lastIndex < end) {
-    const piece = ASCII_PRETOKEN.exec(text)![0];
-    let count = pretokenCounts.get(piece);
-    if (count === undefined) {
-      count = encoder.encode_ordinary(piece).length;
-      if (piece.length <= PRETOKEN_MEMO_MAX_CHARS) {
-        if (pretokenCounts.size >= PRETOKEN_MEMO_MAX_ENTRIES) pretokenCounts.clear();
-        pretokenCounts.set(piece, count);
-      }
-    }
-    total += count;
+  let at = start;
+  while (at < end) {
+    const next = asciiPretokenEnd(text, at);
+    total += pretokenCount(encoder, text, at, next);
+    at = next;
   }
   return total;
+}
+
+// Pre-token counts in an open-addressed table probed straight from `text`, so
+// a hit allocates no substring and hashes no string object. Sized so the
+// entry cap keeps the load factor under 0.77.
+const MEMO_MASK = (1 << 16) - 1;
+const memoKeys: string[] = new Array<string>(MEMO_MASK + 1).fill(''); // '' = empty slot
+const memoCounts = new Int32Array(MEMO_MASK + 1);
+let memoSize = 0;
+
+function pretokenCount(encoder: NonNullable<typeof tiktokenEncoder>, text: string, from: number, to: number): number {
+  const len = to - from;
+  if (len > PRETOKEN_MEMO_MAX_CHARS) return encoder.encode_ordinary(text.slice(from, to)).length;
+  let h = 0x811c9dc5 ^ len;
+  for (let i = from; i < to; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  let slot = h & MEMO_MASK;
+  for (let key = memoKeys[slot]; key !== ''; key = memoKeys[slot]) {
+    if (key.length === len) {
+      let i = 0;
+      while (i < len && key.charCodeAt(i) === text.charCodeAt(from + i)) i++;
+      if (i === len) return memoCounts[slot];
+    }
+    slot = (slot + 1) & MEMO_MASK;
+  }
+  const piece = text.slice(from, to);
+  const count = encoder.encode_ordinary(piece).length;
+  if (memoSize >= PRETOKEN_MEMO_MAX_ENTRIES) {
+    memoKeys.fill('');
+    memoSize = 0;
+    slot = h & MEMO_MASK;
+  }
+  memoKeys[slot] = piece;
+  memoCounts[slot] = count;
+  memoSize++;
+  return count;
+}
+
+// Char classes of the ASCII pre-token pattern by UTF-16 unit: 1 letter, 2 digit, 3 \r or \n,
+// 4 other whitespace (\t \v \f space), 0 anything else (incl. non-ASCII).
+const PRETOKEN_CLASS = new Uint8Array(128);
+for (let c = 65; c <= 90; c++) PRETOKEN_CLASS[c] = PRETOKEN_CLASS[c + 32] = 1;
+for (let c = 48; c <= 57; c++) PRETOKEN_CLASS[c] = 2;
+PRETOKEN_CLASS[10] = PRETOKEN_CLASS[13] = 3;
+PRETOKEN_CLASS[9] = PRETOKEN_CLASS[11] = PRETOKEN_CLASS[12] = PRETOKEN_CLASS[32] = 4;
+const classAt = (text: string, i: number): number => {
+  const c = text.charCodeAt(i); // NaN past the end: class -1
+  return c < 128 ? PRETOKEN_CLASS[c] : c === c ? 0 : -1;
+};
+
+/**
+ * End of the pre-token starting at `at` under cl100k's pre-tokenizer pattern
+ * restricted to ASCII (\p{L} = [A-Za-z], \p{N} = [0-9], \s = [\t\n\v\f\r ]),
+ * scanned by code unit instead of running that regex: the same alternatives
+ * in the same order, on the same char classes. The regex itself lives in
+ * test/chunkers/token-estimate-scanner.test.ts, which pins the scanner to it.
+ */
+function asciiPretokenEnd(text: string, at: number): number {
+  const c = text.charCodeAt(at);
+  const k = classAt(text, at);
+  if (c === 39) {
+    const n = text.charCodeAt(at + 1) | 32;
+    if (n === 115 || n === 116 || n === 109 || n === 100) return at + 2; // 's 't 'm 'd
+    const n2 = text.charCodeAt(at + 2) | 32;
+    if ((n === 114 || n === 118) && n2 === 101) return at + 3; // 're 've
+    if (n === 108 && n2 === 108) return at + 3; // 'll
+  }
+  let i = at;
+  if (k === 1 || ((k === 0 || k === 4) && classAt(text, at + 1) === 1)) {
+    i = k === 1 ? at + 1 : at + 2;
+    while (classAt(text, i) === 1) i++;
+    return i;
+  }
+  if (k === 2) {
+    while (i < at + 3 && classAt(text, i) === 2) i++;
+    return i;
+  }
+  if (k === 0 || (c === 32 && classAt(text, at + 1) === 0)) {
+    i = k === 0 ? at + 1 : at + 2;
+    while (classAt(text, i) === 0) i++;
+    while (classAt(text, i) === 3) i++;
+    return i;
+  }
+  // Whitespace: through the run's last \r or \n, else leave its last unit
+  // for the next pre-token when a non-space follows.
+  let lastNewline = -1;
+  while (true) {
+    const w = classAt(text, i);
+    if (w === 3) lastNewline = i;
+    else if (w !== 4) break;
+    i++;
+  }
+  if (lastNewline !== -1) return lastNewline + 1;
+  return i < text.length && i - at >= 2 ? i - 1 : i;
 }
 
 /** Test seam: false counts every text with one whole-text encode (the reference path). */
@@ -170,6 +252,7 @@ export const __testing = {
   setByteBound(on: boolean): void {
     byteBound = on;
   },
+  asciiPretokenEnd,
 };
 
 const CJK_CHARS_G = new RegExp(`[${CJK_SLUG_CHARS}]`, 'g');
