@@ -7,7 +7,8 @@ import { PGLiteEngine } from '../src/core/pglite-engine.ts';
 import type { BrainEngine } from '../src/core/engine.ts';
 import { isolatedPersistencePostgres } from './helpers/persistence-postgres.ts';
 import { withEnv } from './helpers/with-env.ts';
-import { importManagedFile, importManagedFiles } from '../src/core/persistence/import-mutations.ts';
+import { IMPORT_BATCH_MAX_PAGES, importManagedFile, importManagedFiles } from '../src/core/persistence/import-mutations.ts';
+import { PAGE_BATCH_GROUP_MAX } from '../src/core/persistence/group-publish.ts';
 import { claimWorktree, getWorktreeBinding } from '../src/core/persistence/ownership.ts';
 import { localHostId, registerLocalWriter } from '../src/core/persistence/identity.ts';
 import { claimGroupFollowers, claimNextWrite, independentGroup, publicationGroupKey, releaseUnpublishedClaim } from '../src/core/persistence/journal.ts';
@@ -220,6 +221,33 @@ test('an import batch admits its members as one independent publication group', 
   expect(independentGroup(key)).toBe(true);
   const followers = await claimGroupFollowers(brain.engine, head, key!, 7);
   expect(followers.map(row => row.id)).toEqual(rows.slice(1, 8).map(row => row.id));
+  for (const row of [head, ...followers]) await releaseUnpublishedClaim(brain.engine, row, 'group_member_waiting');
+  const settled = await waitForWrites(brain.engine, rows, ctx.config, 60_000);
+  expect(settled.map(row => row.state)).toEqual(files.map(() => 'committed'));
+}), 300_000);
+
+test('a full managed import batch is claimed and published as one publication group', async () => withEnv(env, async () => {
+  const [, brain] = pairs[0]!;
+  const sourceId = `full-${randomUUID().slice(0, 8)}`;
+  const root = await managedSource(brain.engine, sourceId, brain.label);
+  const files = write(root, Object.fromEntries(Array.from({ length: IMPORT_BATCH_MAX_PAGES }, (_, i) => [`full-${i}.md`, page(`Full ${i}`)])));
+  await disposePersistenceConsumer(brain.engine);
+  const binding = (await getWorktreeBinding(brain.engine, sourceId))!;
+  const ctx = { engine: brain.engine, remote: false, sourceId, config: { engine: brain.engine.kind } } as OperationContext;
+  const batch = randomUUID();
+  const admissions = await Promise.all(files.map(async file => {
+    const bytes = readFileSync(file.filePath);
+    const { slug, content } = managedImportContent(file.sourcePath, bytes);
+    const prepared = await preparePageAdmission(ctx, { operation: 'put_page', managedFileImport: true, params: { kind: 'managed_file_import', slug, content,
+      sourcePath: file.sourcePath, path: file.sourcePath, inputPath: file.filePath, inputHash: sha256(bytes), targetHash: sha256(bytes),
+      ownerEpoch: String(binding.owner_epoch), noEmbed: true, import_batch: batch, request_id: randomUUID(), source_id: sourceId } });
+    return prepared.admission!;
+  }));
+  const rows = await admitBatch(ctx, batch, admissions);
+  const head = (await claimNextWrite(brain.engine, localHostId()))!;
+  // The consumer claims a group's followers up to PAGE_BATCH_GROUP_MAX - 1; every member of a full import batch is one group.
+  const followers = await claimGroupFollowers(brain.engine, head, publicationGroupKey(head)!, PAGE_BATCH_GROUP_MAX - 1);
+  expect([head, ...followers].map(row => row.id)).toEqual(rows.map(row => row.id));
   for (const row of [head, ...followers]) await releaseUnpublishedClaim(brain.engine, row, 'group_member_waiting');
   const settled = await waitForWrites(brain.engine, rows, ctx.config, 60_000);
   expect(settled.map(row => row.state)).toEqual(files.map(() => 'committed'));

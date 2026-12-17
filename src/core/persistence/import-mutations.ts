@@ -32,7 +32,7 @@ import { recordPlainDirectoryAgreement } from './plain-directory-drift.ts';
 
 /** One file of a managed import batch: its path and the source-relative path its slug is derived from. */
 export interface ManagedImportFile { filePath: string; sourcePath: string }
-/** A managed import admits at most this many files in one transaction; their publication groups hold PAGE_BATCH_GROUP_MAX pages each. */
+/** A managed import admits at most this many files in one transaction; a full batch publishes as one group of PAGE_BATCH_GROUP_MAX pages. */
 export const IMPORT_BATCH_MAX_PAGES = 32;
 export const IMPORT_BATCH_MAX_BYTES = 8 * 1024 * 1024;
 /**

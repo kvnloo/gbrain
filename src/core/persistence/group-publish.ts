@@ -90,8 +90,11 @@ import { markBeliefCommits } from '../belief/append.ts';
 import { PAGE_CHANGED_DURING_PREPARATION_MESSAGE } from './verb-errors.ts';
 import type { SourceStateOptions } from '../engine-sql/write-misc.ts';
 
-/** A `put_pages` or managed import group publishes at most this many pages per transaction, so one commit stays a few seconds long. */
-export const PAGE_BATCH_GROUP_MAX = 8;
+/**
+ * A `put_pages` or managed import group publishes at most this many pages per transaction, so one commit stays a few seconds long.
+ * It matches IMPORT_BATCH_MAX_PAGES so a full import batch publishes as one group instead of four.
+ */
+export const PAGE_BATCH_GROUP_MAX = 32;
 
 function syncMember(row: WriteRequest): boolean {
   return row.operation === 'submit_job' && (row.intent?.kind === 'managed_sync_import' || row.intent?.kind === 'managed_sync_delete');
